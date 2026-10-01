@@ -1,0 +1,49 @@
+---
+title: 'Everybody in the Bar Gettin Rusty!'
+pubDate: 2026-10-01
+description: "Somebody pour me up a double shot of Node"
+author: 'DrFriendless'
+tags: ["technology","Rust","AWS"]
+layout: ../../layouts/BlogLayout.astro
+---
+The Rust project mentioned in the previous has continued, and for the moment, completed.
+I've rewritten the Express functionality in Rust and started rewiring the rest of the site to use those calls.
+The main thing I was worried about was performance of the BGG user name field in the "Where's My Page?" section,
+but that is perfectly adequate.
+
+So firstly, did I enjoy it?
+No, not much.
+Rust seems to be a deliberately obtuse language like Scala where poor method names and syntax choices were made because **Fuck Programmers, That's Why**.
+The syntax for a Lambda expression is "|&lt;formal params&gt;| &lt;return value&gt;", unlike anything I have ever seen.
+The language doesn't have exceptions, presumably to avoid questions of who owns memory when things go wrong,
+but it means there's a lot of passing around of Error objects.
+The punctuation pollution reminds me of perl.
+
+On the other hand, I'm sure Rust is really really good at systems level programming, and if I were to do that sort of thing again I'd learn more of it.
+Heck, I would even use it again in this situation - apart from needing its own CloudFormation stack I am pretty happy with how it works with the rest of the project.
+
+But it was a Pain In The Backside to learn.
+Of course the recommended method is probably not "start typing and Google what you don't know", which is how I learned Node.
+Rust has a lot of unusual concepts and a more patient person might have done a course or something.
+
+In the end I got very frustrated at absolutely everything being too complicated to understand, e.g. how to get a value from a database result set,
+and I noticed Claude sitting there on my desktop and asked it "Claude how do I do this?" and Claude showed me an example rather than giving me pages
+of type definitions.
+That was a really revolutionary moment for me, because it was maybe the first time an AI gave me actual factual help.
+That's because Claude read the Rust doco and probably some other stuff that I haven't found yet where Rust is translated into humanspeak - the Rustetta Stone, as it were.
+
+So having got past that problem I asked Claude "what do you think of my code?" and Claude told me about some other things I didn't know,
+like lazy-initialised constants and how to move some computation into Lambda startup rather than invocation.
+He also told me a lot of other stuff about how to avoid bugs I didn't have, and made what I consider to be a
+poor suggestion to move two different pieces of code into one method where they could remain two different pieces of code.
+
+In the end I've got about 200 lines of Rust code which implements 5 API functions,
+all of which are blindingly quick and live in the same Lambda.
+I'm pretty pleased with that.
+
+One side-effect of this has been that I chose to take the "No AI" logo off my header, as AI has indeed been used to work on the site.
+I like to use the same sort of rigour as organic farms do - any pollution is enough to destroy accreditation.
+On the other hand, if Rust was a bit more approachable I would have been able to muddle through without Claude.
+
+But it does mean I've found a thing gen AI is useful for - explaining obtuse stuff.
+Maybe I'll get it to explain some more stuff to me, like why "Breaking Bad" was supposed to be so good.

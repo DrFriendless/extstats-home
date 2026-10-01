@@ -11,7 +11,7 @@ const { views } = Astro.props;
              style="max-width: 350px"/></a>
     <script is:inline define:vars={{views}} type="text/javascript">
         window.onload = function(e) {
-            fetch("/api/count?counts=" + views, { method: "POST" });
+            fetch("/api/r/count?counts=" + views, { method: "POST" });
         }
     </script>
 </div>

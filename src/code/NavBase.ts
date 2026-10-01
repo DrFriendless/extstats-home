@@ -21,7 +21,7 @@ export const githubMenu: SubMenu = { name: 'Github', style: 'nav-github', link: 
         { link: "https://github.com/DrFriendless/extstats-angular", name: "Angular lib"},
         { link: "https://github.com/DrFriendless/extstats-core", name: "Interfaces"},
         { link: "https://github.com/DrFriendless/extstats-datatable", name: "Table"},
-        { link: "https://github.com/DrFriendless/favcombo", name: "Favourites combo"}
+        { link: "https://github.com/DrFriendless/extstats-rust", name: "Rust"}
     ]};
 export const devMenu: SubMenu = { name: 'Developer', style: 'nav-github', link: "", items: [
         { link: "/admin.html", name: "Admin" },
