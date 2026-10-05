@@ -30,6 +30,7 @@ function showHideGeekButton() {
     if (!geek) geek = loggedIn;
     if (geek) {
         document.getElementById("geekmenu").classList.remove("hidden");
+        document.getElementById("geekupdates").classList.remove("hidden");
         document.getElementById("geeklink").setAttribute("href", "geek.html?geek=" + geek);
         document.getElementById("geekcollection").setAttribute("href", "collection.html?geek=" + geek);
         document.getElementById("geekowned").setAttribute("href", "owned.html?geek=" + geek);

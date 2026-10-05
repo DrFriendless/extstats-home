@@ -7,7 +7,7 @@ const { items, style } = Astro.props;
     (async function* () {
         for await (const item of items) {
             yield item.link ?
-                (<a class={`navbar-button clickable banana ${style}`} href={item.link}>{item.name}</a>) :
+                (item.id ? (<a id=`${item.id}` class={`navbar-button clickable banana ${style}`} href={item.link}>{item.name}</a>) : (<a class={`navbar-button clickable banana ${style}`} href={item.link}>{item.name}</a>)) :
                 (<ExtstatsNavbarMenu link={item}/>);
         }
     })()
