@@ -1,0 +1,25 @@
+digraph G {
+
+  subgraph cluster_0 {
+    DB[shape=cylinder,color="red"]
+    "Pre Handlers"[shape=rectangle,color=blue,style=filled,fillcolor="green"]
+    "Post Handlers"[shape=rectangle,color=blue,style=filled,fillcolor="green"]
+    "Write Queue"[shape=invhouse,color=blue,style=filled,fillcolor="green"]
+    "BGG Queue 1"[shape=invhouse,color=blue]
+    "BGG Queue 2"[shape=invhouse,color=blue]
+    "Assign Timestamps"[shape=rectangle,color=blue,style=filled,fillcolor="orange"]
+    "BGG Download Handler"[shape=rectangle,color=blue,style=filled,fillcolor="orange"]
+    "Task Spawn"[shape=rectangle,color=red]
+    "DB Write"[shape=rectangle,color=red]
+    label = "Serverless"
+    DB -> "Task Spawn"
+    "Write Queue" -> "DB Write" -> DB
+    "Task Spawn" -> "Pre Handlers"
+    "Pre Handlers" -> "BGG Queue 1"
+    "BGG Queue 1" -> "Assign Timestamps"
+    "Assign Timestamps" -> "BGG Queue 2"
+    "BGG Queue 2" -> "BGG Download Handler"
+    "BGG Download Handler" -> "Post Handlers" [label = "continuation"]
+    "Post Handlers" -> "Write Queue"
+  }
+}

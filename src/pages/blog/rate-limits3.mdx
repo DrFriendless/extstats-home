@@ -1,0 +1,73 @@
+---
+title: 'An Idea on Rate Limiting'
+pubDate: 2026-10-06
+description: 'This may be my best idea since my last dumb idea'
+author: 'DrFriendless'
+tags: ["technology","AWS"]
+layout: ../../layouts/BlogLayout.astro
+---
+import { Image } from 'astro:assets';
+import sequence from "/public/img/blog/sequence diagram.png";
+
+I'm still thinking about the problem of rate-limiting, because that's the functionality that the EC2 server is helping me with at the moment.
+So I was wandering through the park with the dog, thinking "how can I get my requests to execute 5 seconds apart?" and I had the genius idea of
+"why not just tell them to execute 5 seconds apart?"
+
+The naive process is:
+* get to some code which wants to do a request
+* hope it's more than 5 seconds since someone else did a request
+
+My first attempt at <a href="unendurable.html" target="_blank">an improved process</a> was:
+* get to some code which wants to do a request
+* create a callback
+* send the URL to a queue
+  * in another Lambda, handle items in that queue
+  * store the time you last accessed BGG in AWS
+  * sleep till then, then ask BGG
+  * return the data to the callback
+
+That didn't work brilliantly because the caller needs to be a durable Lambda itself, and it's generally painful to write functionality that way.
+So the next idea is to separate the "figuring out the timestamp" problem from the "accessing BGG" problem by having two queues and two durable Lambdas.
+The first Lambda assigns when the task will be allowed to execute, and the second Lambda sleeps till then then does the download.
+
+<Image src={sequence} alt="Sequence Diagram of Proposed Architecture" width={960} /><br/>
+<caption>It Kinda Looks Like This</caption>
+<p/>
+
+The pink column is the calling applications - there can be many of these running simultaneously.
+They invoke the light orange Lambda, which is durable.
+It creates a callback and enqueues the request data and the callback on Queue 1.
+It then goes to sleep until the answer comes back.
+
+The task sits on Queue 1 until Queue 1 Handler (in blue) is available.
+That Lambda looks up the last time we sent a request to BGG, and figures out the soonest we can ask BGG for this new URL.
+It then updates the saved timestamp and finishes or handles another item from Queue 1.
+
+The task with the timestamp sits on Queue 2 until Queue 2 Handler (in the green) is available.
+Queue 2 is a FIFO queue so are guaranteed that timestamps are in order.
+That Lambda goes to sleep until the assigned time to talk to BGG arrives.
+It's not holding anything up - all future timestamps it will see will still be in the future when it wakes up.
+
+At the assigned time, the Lambda wakes up and makes the request to BGG.
+(At this point it may be able to go back to sleep until the response arrives, I can't remember that detail.)
+When the response arrives, we send it direct to the callback in the Invoker Lambda, which then returns it as a function result
+to the application.
+
+The time in the application that I've coloured red is time that we spend running in a Lambda while not doing anything - this is an undesirable cost.
+However to avoid that would require rewriting the applications as durable Lambdas - which may be a good idea or it may be difficult.
+
+Now that I've thought through this process (over many hours, thanks to <a href="https://sequencediagram.org" target="_blank">https://sequencediagram.org</a>),
+I'm somewhat confident it will work, but:
+* it is complex, and that brings risks
+* I would need to write the Lambdas in Rust so that they run fast enough to have time to wait
+* this may not be the best solution.
+
+It might be better to rewrite the downloader apps to use continuation-passing style, i.e. rather than
+encode the "process data" section in the app, have the app give the invoker instructions on where to send
+the data once it has been retrieved.
+That would avoid all that red waiting time.
+
+In my reading today, I also saw Amazon EventBridge mentioned, and I notice that it has some features to support this sort of network of communicating queues.
+I think it will be helpful to read up on exactly what EventBridge can do, and see if I can architect the system to use it.
+The risk with that sort of project is always the pricing - using a higher-level AWS service is never cheaper - but if I can use built-in features and decrease waiting times it might be a win.
+

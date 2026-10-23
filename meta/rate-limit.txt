@@ -1,0 +1,90 @@
+# Use at sequencediagram.org
+title Rate-Limiting Sequence Diagram
+
+entryspacing 0.9
+participantgroup #pink **Downloader**
+participant Lambda App
+end
+
+activecolor Lambda App #yellow
+activate Lambda App
+
+participantgroup #bisque Durable
+participant Invoker Lambda
+end
+
+participantgroup #orange
+participant Queue 1
+end
+
+participantgroup #lightblue Queued,\nMax Concurrency 1
+participant Queue 1 Handler
+end
+
+participantgroup #orange
+participant Queue 2
+end
+
+participantgroup #lightgreen Durable, Queued,\nMax Concurrency 1
+participant Queue 2 Handler
+end
+
+activecolor Invoker Lambda #yellow
+activecolor Queue 1 Handler #yellow
+activecolor Queue 2 Handler #yellow
+activecolor BGG #yellow
+lifelinestyle Queue 1 #transparent
+lifelinestyle Queue 2 #transparent
+
+Lambda App->Invoker Lambda:I want this URL
+deactivate Lambda App
+activecolor Lambda App #red
+activate Lambda App
+activate Invoker Lambda
+
+
+note over Invoker Lambda: create callback
+note over Invoker Lambda: add callback to event
+Invoker Lambda->Queue 1:Enqueue
+activate Queue 1
+deactivate Invoker Lambda
+Queue 1->Queue 1 Handler:Handle
+activate Queue 1 Handler
+deactivate Queue 1
+
+note over Queue 1 Handler:Look up\nlast scheduled\ntimestamp
+note over Queue 1 Handler:Add timestamp to event
+
+Queue 1 Handler->Queue 2: Enqueue
+activate Queue 2
+Queue 2->Queue 2 Handler: Handle
+activate Queue 2 Handler
+deactivate Queue 2
+
+note over Queue 1 Handler:Save new timestamp
+deactivate Queue 1 Handler
+deactivate Queue 2 Handler
+
+note over Lambda App:waiting
+note over Queue 2 Handler:sleep till time
+
+Queue 2 Handler->BGG: Give me\nthis URL
+activate BGG
+activate Queue 2 Handler
+
+BGG-->Queue 2 Handler: <XML>
+deactivate BGG
+
+Queue 2 Handler-->Invoker Lambda: <XML sent to callback>
+activate Invoker Lambda
+deactivate Queue 2 Handler
+activate Queue 1 Handler
+deactivate Queue 1 Handler
+Invoker Lambda->Lambda App:return value
+deactivate Lambda App
+activecolor Lambda App #yellow
+activate Lambda App
+deactivate Invoker Lambda
+
+
+note over Lambda App:process data

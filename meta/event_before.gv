@@ -1,0 +1,23 @@
+digraph G {
+
+  subgraph cluster_0 {
+    DB[shape=cylinder]
+    "Task Spawn"[shape=rectangle]
+    "DB Write"[shape=rectangle]
+    label = "Server";
+    DB -> "Task Spawn";
+    "DB Write" -> DB;
+
+  }
+
+  subgraph cluster_1 {
+    "Task Handlers"[shape=rectangle]
+    "Plays Handler"[shape=rectangle]
+    "Write Queue"[shape=invhouse]
+    "Plays Queue"[shape=invhouse]
+    label = "Serverless"
+    "Task Spawn" -> "Task Handlers"
+    "Task Handlers" -> "Write Queue" -> "DB Write"
+    "Task Spawn" -> "Plays Queue" -> "Plays Handler" -> "Write Queue"
+  }
+}

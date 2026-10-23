@@ -1,0 +1,57 @@
+---
+title: "I've Done All The Dumb Things"
+pubDate: 2026-10-23
+description: "...in the middle of a dream"
+author: 'DrFriendless'
+tags: ["technology","AWS","Rust","AI"]
+layout: ../../layouts/BlogLayout.astro
+---
+import { Image } from 'astro:assets';
+import screenshot from "/public/img/blog/dumb-things.png";
+
+Well, to be fair I have not done all the dumb things.
+But I have made a good start on the dumb things.
+
+In the <a href="rate-limits3.html" target="_blank">rate limits post</a>, I had some ideas about how I could use multiple queues to make the downloader
+more serverless.
+Of course immediately after I wrote that I had to walk the dog a million times, which gave me time to think about what a dumb idea it was and how it wasn't entirely a dumb idea at all.
+That led me to the next iteration of the design, which is the downloader with timestamp assignment, a durable downloader,
+and continuation passing instead of callbacks.
+
+This is a diagram of the ideal world, and is not what I have achieved yet.
+THe bits from Pre Handlers to Post Handlers are working for many of the files I download.
+(In this diagram, green boxes are coded in Node and orange boxes are coded in Rust.)
+
+<Image src={screenshot} alt="Graph of AWS Costs Over Time in $US" width={512} /><br/>
+<caption>Proposed Rearchitecture of the Downloader</caption>
+<p/>
+
+The pre-handler Lambda receives raw tasks from the database, figures out what file needs to be downloaded from BGG,
+and packages that up as a "request to download a file and do something with the result."
+The "and do something with the result" part is the continuation - it's equivalent to a callback but we have to create the place to send the data to,
+rather than it waiting around.
+
+The "Assign Timestamps" step retrieves a timestamp from AWS which is "the next time at which we can politely ask boardgamegeek for another download."
+It then attaches that timestamp to the request, and writes back the next timestamp.
+This Lambda runs in 300-400 milliseconds, most of which time is spent in network communication - handling the timestamp and writing to Queue 2.
+
+The "BGG Download Handler" step receives the timestamped task, waits till the assigned time, does the download from BGG, then dispatches the result to a continuation function.
+The billed duration of this function is about 1.5 seconds.
+It sometimes has to wait 2 or 3 seconds, but as it's a durable function it just goes to sleep and I don't pay for that time.
+As I put more load on this system those waits will become longer, but I still won't have to pay (now you see my cunning plan).
+
+The "Post Handlers" are a few small functions which know how to extract the data I need from the XML that BGG gave me.
+They then put the result on the output queue which ensures that the database doesn't get hit by multiple synchronous writes.
+
+There are two more types of files to handle that do not yet use this system.
+User collections are just a single file, but as they can be very big they can fail in multiple ways.
+For example, BGG can say "yes, but come back in a moment."
+So I need to code some fancy continuation stuff which sends the request back to the download queue, and handles maximum retries and so on.
+
+The other difficult one is going to be plays downloads, which span multiple pages.
+The downloader Lambda is designed to be able to download one page, then go to sleep until it is allowed to download the next page.
+However I will code that one day when I have a lot of time to test it,
+as how it can work is tangled up with the semantics of durable functions which are a bit awful.
+
+After that, my task will be to make the Task Spawn / DB Write code into Lambdas,
+and then I might be able to turn the EC2 off.
