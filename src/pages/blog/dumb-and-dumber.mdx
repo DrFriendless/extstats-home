@@ -1,0 +1,105 @@
+---
+title: "Dumb and Dumber"
+pubDate: 2026-11-02
+description: "I may not be a smart man"
+author: 'DrFriendless'
+tags: ["technology","AWS","Rust"]
+layout: ../../layouts/BlogLayout.astro
+---
+import { Image } from 'astro:assets';
+import eventhistory from "/public/img/blog/event history.png";
+import waittimes from "/public/img/blog/wait times.png";
+import oldest from "/public/img/blog/oldest.png";
+
+Well, after writing last week that I had done most of the dumb things, I did one more dumb thing -
+I converted the handing of user collections over to use the new downloader infrastructure.
+It did not go well.
+The downloader just sort of stopped.
+
+One of the problems with a highly distributed architecture like this one is that there's not one place to look to see what's going wrong.
+So I looked in a few places, and eventually found that sometimes a task would go into the download function and never come out.
+In those cases, AWS would kill the function after 15 minutes and some more stuff would happen.
+
+I had really poor visibility into what was going on, which I attacked in two ways:
+* intercept the automatic error propagation in the Rust code to log what was happening, rather than just killing the Lambda
+* adding end-to-end performance tracking, i.e. attach some timestamps to the tasks so I could say how long they took at each stage of the pipeline.
+
+The improved visibility into the error handling came via a handy fluent function in Rust called "inspect_err".
+If there's an error it gets called, and lets the error proceed on its merry way.
+I was then able to rewrite the error handling so that there were fewer crashes.
+
+The end-to-end performance tracking was only useful when stuff made it all the way through the pipeline,
+and when it did it always reported that the download function was the problem child.
+After examining that for a while, I discovered a massively dumb thing - my idea of assigning timestamps to URLs to say
+when they were allowed to be downloaded only worked if the download function actually kept up.
+It was happening that the download function was so slow that all of the timestamps it observed were in the past,
+so it never waited.
+It was in fact doing no rate-limiting at all.
+On the upside, it was so slow that it didn't really need to.
+
+That was not at all my vision, so I had to rethink that part of the design.
+I realised that the timestamp needed to act as a throttle on the download function,
+so it made better sense for it to be built in to that function.
+So the "add timestamp" function got removed and the downloader used the "next download time" stored in Parameter Store to throttle itself.
+
+That change fixed a few problems, but it was still the case that the downloader was by far the slowest component,
+and in fact it wasn't keeping up with what I needed it to do at all.
+That was a bit confusing because it was written in Rust, which is greased lightning! 🕺
+
+So I poked into the innards of the durable function, and found the bit where AWS tells me what steps were executed.
+The "Time from first event" was shocking, but not in a greased lightning sort of way, more in a tabloid press sort of way -
+each step takes about a second to execute, even the one that just gets the current millis since epoch.
+It turns out that durable functions have a pretty nasty overhead and, ahem, may not really be designed for what I am using them for.
+
+<Image src={eventhistory} alt="Table of how long steps of the durable function took" width={896} /><br/>
+<caption>A second even for baby steps!</caption>
+<p/>
+
+So that's a teachable moment right there.
+I went back to the code and examined what I needed to fix.
+The context steps I had added were as recommended by Claude, to avoid non-determinism in the replay.
+However Claude had gone overboard, as he does, and tried to avoid all non-determinism.
+What the downloader does, though is:
+
+* read the "next time you can ask BGG" timestamp
+* sleeps till then - this is definitely a durable step!
+* downloads the first URL from BGG
+* writes the timestamp back
+
+and then it does all that again for each URL in the current task.
+This means that a replay can only occur as a result of a sleep finishing.
+At that point, what it needs to replay is:
+
+* results of the previous downloads
+* previous writes of the timestamp - this is because replaying them just replays the result, not the activity, so by replaying this step we avoid redoing the write.
+
+I might be able to get away with not doing the "read timestamp" step in the context, but it's tricky, so I replay that as well.
+All of the tasks *after* the downloads, e.g. sending the result somewhere, can never occur before a durable replay, so they don't need to be replayable.
+
+So I rewrote the code to have exactly those tasks inside durable steps, which costs me about 2 seconds per URL.
+As we are trying to download from BGG only once every 5 seconds, there's still some space there to sleep (and hence for this entire project to not be useless).
+
+The other issue I investigated in this process was whether to make my request queue FIFO or not.
+A FIFO queue has extra configuration, like "should I check the entries in the queue for duplicates?" which suggests that SQS is doing a whole lot more
+than the queue you wrote for your semester 1 DSA assignment.
+I didn't get any hard data, but when I switched from a FIFO queue to a standard queue, data started flowing much more freely,
+so my advice is to not use a FIFO Queue unless you really need it.
+I can live with that, but I've always been taught queues were FIFO and it's hard to believe otherwise.
+
+With that restriction removed, SQS is happy to send tasks from the queue to the downloader Lambda in any old order.
+I log how long I need to sleep, and also how long the item has been in the queue:
+
+<Image src={waittimes} alt="Log file lines of waiting in the downloader" width={896} /><br/>
+<caption>Not so much a queue as a riotous throng</caption>
+<p/>
+
+The downloader seems to be working OK now, after a weekend of various bugs.
+However behaviour of the queue is quite mysterious.
+I've configured the downloader Lambda to service one item from the queue at a time, with a maximum concurrency of 1.
+Nevertheless there are sometimes more than 100 items from the queue "out for delivery", without necessarily having been observed by my code in the downloader.
+That might be something to do with the durable function, so there is more I need to understand there, or more failure modes I need to discover.
+
+<Image src={oldest} alt="AWS graph of how old the oldest message in the queue is" width={896} /><br/>
+<caption>I'm sure it's not as bad as it looks</caption>
+<p/>
+
