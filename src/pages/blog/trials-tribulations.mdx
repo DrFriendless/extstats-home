@@ -1,0 +1,79 @@
+---
+title: 'Trials and Tribulations'
+pubDate: 2026-11-10
+description: "BRB, searching up what a tribulation actually is"
+author: 'DrFriendless'
+tags: ["AWS","technology"]
+layout: ../../layouts/BlogLayout.astro
+---
+import { Image } from 'astro:assets';
+import dashboard from "/public/img/blog/dashboard.png";
+import loganalytics from "/public/img/blog/log analytics.png";
+
+It turns out it has been a bit of a tribulation, getting this downloader to work as I want to.
+And it turns out that you can't always get what you want.
+
+In the cliffhanger ending of my last post, I mentioned that my downloader input queue had a lot of events "in-flight",
+which I suspected was something to do with the function being durable, leading to an event having started processing,
+but not so much as to execute the function.
+That seems very hard to debug.
+
+I asked Claude what he thought was going on.
+Claude points out that the SQS event source (hereafter referred to as the downloader input queue) does not have maxConcurrency set,
+so it is allowed to start as many invocations as it wants.
+An invocation is a giving of an event to the function.
+
+The function has reservedConcurrentExecutions set to 1, because it is designed to have atomic access to the "next BGG download time" setting.
+So although all the invocations get created, they only have one place to go to.
+After some time, the mapping (i.e. the secret AWS thing which is running to send events from the queue to the function)
+notices that the invocation hasn't been processed and throws it away, which is called throttling.
+And that was what I was getting a lot of - basically download requests were being thrown away.
+
+So my first idea was to set maxConcurrency on the queue to 1, but you are not allowed to do that.
+It must be at least 2.
+So I tried 2, and the throttling continued.
+
+Claude suggested a FIFO queue, which I didn't really want to do as there is a lot of other overhead.
+For example, I don't really care about ordering within the input queue.
+The FIFO queue will prevent duplicates, which I also don't care about because I wouldn't send any.
+FIFO queues are a bit more expensive as well, which I presume reflects the costs of this extra hoohah.
+But anyway, I decided to try a FIFO queue again to see what happened.
+
+It sort of got better, but I was still getting dreadful congestion starting a lot of downloads at once, and also some rate limit errors from BGG.
+I did some work on the observability of the system, and eventually realised I had a weird number of "processCollection" messages failing -
+that's where I go to BGG and ask "what games has Friendless owned and rated and so on?"
+It turned out that was a simple case of the Lambda being too small for the amount of data in the response, which was easily fixed.
+I was very annoyed at how long it took to figure that out, though.
+
+<Image src={dashboard} alt="Graphs of metrics from AWS" width={896} /><br/>
+<caption>Smoking guns everywhere</caption>
+<p/>
+
+Claude taught me a thing, by the way.
+In AWS CloudWatch, a tool I use all the time, you can write queries to find exactly the log lines you want to look at.
+AWS is full of tools with loads of options, and I don't have infinite spare time to see which ones are useful.
+But Claude had the idea to go to Log Analytics and do a particular query to see what was in the logs.
+This is the sort of thing you can do (this is for the downloader Lambda):
+
+<Image src={loganalytics} alt="Log Analytics from AWS" width={896} /><br/>
+<caption>OK, it's only exciting for nerds</caption>
+<p/>
+
+If you look very closely, you'll see:
+
+* at 12:23:38.981 I download the collection for Xildur
+* at 12:23:46.429 I download the collection for srand, and receive a rate limit response.
+
+The best information I have on the rate at which BGG rate limits, is to do no more than 1 request per 5 seconds.
+And here we are getting the response after 7 and a half seconds!
+Scandalous!
+I guess BGG's method of measuring the rate is not the same as mine.
+That's a shame as I designed this code from the ground up to do a request every 5 seconds, no more, and little less.
+
+I suspect it will be OK in the long run, as collection downloads are dithered over a wide time range, except when they have all been broken for a week due to me changing the downloader code.
+So I think the system will return to a state where such problems almost never happen.
+
+Anyway, the download process is now working pretty smoothly, with round-trip time for a collection download of 15-20 seconds.
+My next challenge is to add downloading of plays into this process.
+To download the plays for one year requires one hit on BGG for each 100 plays or part thereof.
+That will test out the downloader Lambda yet again!
