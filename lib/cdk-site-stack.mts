@@ -18,6 +18,9 @@ import {
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as r53 from "aws-cdk-lib/aws-route53";
 import * as targets from "aws-cdk-lib/aws-route53-targets";
+import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import {HttpOrigin, S3BucketOrigin} from "aws-cdk-lib/aws-cloudfront-origins";
 
 const LIVE_BUCKET_NAME = "extstats-drfriendless-com";
@@ -27,7 +30,6 @@ let LIVE_BUCKET: s3.IBucket | undefined;
 let TEST_BUCKET: s3.IBucket | undefined;
 let TEST_DISTRIBUTION: cf.IDistribution | undefined;
 let LIVE_DISTRIBUTION: cf.IDistribution | undefined;
-let STAR_CERT: acm.ICertificate | undefined;
 let STAR_CERT_GLOBAL: acm.ICertificate | undefined;
 let DRFRIENDLESS_ZONE: r53.IHostedZone | undefined;
 let API_REWRITE_FUNCTION: cf.IFunction | undefined;
@@ -103,21 +105,22 @@ export class StatsSiteStack extends cdk.Stack {
     new r53.AaaaRecord(this, "aaaa_rec" + suffix, {
       recordName: hostName,
       zone: DRFRIENDLESS_ZONE!,
-      target: r53.RecordTarget.fromAlias(new targets.CloudFrontTarget(d)) });
+      target: r53.RecordTarget.fromAlias(new targets.CloudFrontTarget(d))
+    });
     new r53.ARecord(this, "a_rec" + suffix, {
       recordName: hostName,
       zone: DRFRIENDLESS_ZONE!,
-      target: r53.RecordTarget.fromAlias(new targets.CloudFrontTarget(d)) });
+      target: r53.RecordTarget.fromAlias(new targets.CloudFrontTarget(d))
+    });
     return d;
   }
 
   lookupExternalResources() {
     // resources external to this stack
-    STAR_CERT = acm.Certificate.fromCertificateArn(this, "starCert", "arn:aws:acm:ap-southeast-2:067508173724:certificate/aabe3460-bdd1-432c-863e-74514b1fa94b");
-    STAR_CERT_GLOBAL = acm.Certificate.fromCertificateArn(this, "starCertGlobal", "arn:aws:acm:us-east-1:067508173724:certificate/c49cd611-6dd6-418f-9323-0c975369bc8a");
-    DRFRIENDLESS_ZONE = r53.HostedZone.fromLookup(this, "drfriendlessCom", { domainName: "drfriendless.com" });
+    STAR_CERT_GLOBAL = acm.Certificate.fromCertificateArn(this, "starCertGlobal", process.env.STAR_CERT_ARN || "bug3");
+    DRFRIENDLESS_ZONE = r53.HostedZone.fromLookup(this, "drfriendlessCom", {domainName: "drfriendless.com"});
     API_REWRITE_FUNCTION = cf.Function.fromFunctionAttributes(this, "rewriteApiUrl", {
-      functionArn: "arn:aws:cloudfront::067508173724:function/cf_rewrite_api_url",
+      functionArn: process.env.REWRITE_FUNCTION_ARN || "bug4",
       functionName: "cf_rewrite_api_url",
       functionRuntime: undefined
     });
@@ -133,5 +136,50 @@ export class StatsSiteStack extends cdk.Stack {
     //     "Test version of the extstats site", "");
     LIVE_DISTRIBUTION = this.defineCloudFront("liveDistribution", LIVE_BUCKET, "extstats.drfriendless.com", "extstats",
         "Live version of the extstats site", "live");
+
+    // bastion host
+    const vpc = ec2.Vpc.fromLookup(this, 'Vpc', { vpcId: process.env.VPC_ID || "bug5" });
+    const rdsSecurityGroupId = process.env.RDS_SG_ID || "bug6";
+    // Security group with no inbound rules. SSM doesn't need any.
+    const bastionSg = new ec2.SecurityGroup(this, 'BastionSg', {
+      vpc,
+      description: 'SSM-only bastion for RDS access',
+      allowAllOutbound: true,
+    });
+    // Let the bastion reach RDS, and nothing else
+    const rdsSg = ec2.SecurityGroup.fromSecurityGroupId(
+        this, 'RdsSg', rdsSecurityGroupId, { mutable: true }
+    );
+    rdsSg.addIngressRule(
+        bastionSg,
+        ec2.Port.tcp(3306),
+        'MySQL from SSM bastion'
+    );
+    const bastionRole = new iam.Role(this, 'BastionRole', {
+      assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore'),
+      ],
+    });
+
+    const asg = new autoscaling.AutoScalingGroup(this, 'BastionAsg', {
+      vpc,
+      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+      associatePublicIpAddress: true,
+      instanceType: ec2.InstanceType.of(ec2.InstanceClass.T3, ec2.InstanceSize.NANO),
+      machineImage: ec2.MachineImage.latestAmazonLinux2023(),
+      securityGroup: bastionSg,
+      role: bastionRole,
+      requireImdsv2: true,
+      minCapacity: 0,
+      maxCapacity: 1,
+      desiredCapacity: 0,
+    });
+
+    new cdk.CfnOutput(this, 'BastionAsgName', {
+      value: asg.autoScalingGroupName,
+      exportName: 'RdsBastionAsgName',
+      description: 'Auto Scaling group for the RDS bastion',
+    });
   }
 }
