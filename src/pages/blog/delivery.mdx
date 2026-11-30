@@ -1,0 +1,95 @@
+---
+title: 'Same Bat Time, Same Bat Channel'
+pubDate: 2026-11-30
+description: "The joke's on you, Riddler!"
+author: 'DrFriendless'
+tags: ["technology","AI","AWS"]
+layout: ../../layouts/BlogLayout.astro
+---
+
+In the last exciting instalment of the downloader rewrite, the new downloader code in Rust had passed the proof-of-concept stage
+and I was using it for all downloads except plays.
+Plays are different because they can require multiple pages.
+
+The process is to send a request for the first page to the downloader.
+When it's received, we look in it to find out how many pages there will be, and send another request to the downloader for all of those pages.
+Then once we've got all the pages, we extract the plays from the XML.
+
+So I coded that up, and told it if any pages failed then to just remove them and try again.
+And then I plugged it in and it worked pretty much first time.
+I was a bit amazed, but hey, some times some things must go right?
+
+At that point, all the downloading was being done by the downloader Lambda, and only the initiation of downloads and writes to the database were being done on the server.
+Those were kind of intertwined - when we got some results back, we knew there was a chance to ask for some more stuff.
+That took a little to disentangle, but not too much.
+I got the task starter separated out, and tuned it to run at a sensible rate.
+
+That left only the database writer.
+This is actually a pretty big lump of code as it has to interpret data extracted by the downloader and turn it into SQL statements,
+for a wide variety of files.
+And I realised it also did some more interesting things, like sending a message through a web socket to a user using the site that their data had been updated.
+
+That was particularly interesting because the way I do that is put a message onto SQS, and this code was running inside the VPC where I couldn't access SQS.
+I didn't really know how to solve that (for free), so I slept on it, and when I woke up in the morning I still didn't know how to solve it.
+
+So I asked Claude what my options were.
+Claude had a few ideas, e.g. an IPv4 NAT Gateway (which is expensive), and an SQS endpoint in the VPC (also not free).
+He didn't mention the crazy idea I'd had of writing the message request to Dynamo DB which then triggers SQS via Event Bridge -
+I'm not sure that would work and it's certainly not conventional, but it's a possibility.
+But Claude did have the idea of an IPv6 Egress-only Gateway (free), and that tickled my interest.
+
+A couple of years ago we got a new router and I was configuring it so I could do something tricky,
+like run a duplicate of work's web site on my laptop yet have it accessible from the internet.
+On a home LAN, the internet-facing device, e.g. the router, has a public IPv4 address, e.g. 103.1.2.3.
+The other devices on the LAN have private IPv4 address, e.g. 192.168.0.1, which the IP protocol recognises as being a local address.
+If I make a request from 192.168.0.2 to some host, the request goes via the router which modifies the request to say that it came from 103.1.2.3,
+and remembers that when that request comes back it is really for the host known to it as 192.168.0.2.
+
+This is called Network Address Translation, or NATting, and provides security by preventing the wild internet from trying to access my 192.168.0.2
+(the router will just say "nobody of that name here"), and saves IP addresses by allowing my device to have the same IP address as millions of others on LANs around the world.
+Saving IPv4 addresses is important because there are only 4.3 billion possible unique ones, which is about how many mobile phones there are in Mumbai (only half joking).
+
+That limited number of IPv4 addresses is what required the invention of IPv6.
+IPv6 is a new standard which allows 3.4×10<sup>38</sup> IP addresses, but doesn't really neatly interoperate with IPv4.
+
+I noticed when I was configuring my router that my local devices had IPv6 addresses.
+So in theory, they could contact the internet using IPv6 without any natting happening.
+So in theory, the internet could contact them without the router doing any of the usual IPv4 security.
+I decided at the time that such things were above my pay grade, and didn't worry my pretty little head any further.
+
+But oooh, Claude was telling me that AWS has a thing called an IPv6 Egress-only Gateway, which sounded very much like it would let me out to the internet using IPv6,
+AND be secure at the same time.
+It was time to learn about that.
+
+So Claude talked me through the configuration of IPv6, and hey presto, it worked!
+But after so many changes I felt the need to clean up the CDK description of the downloader, and did a huge lump of work restructuring that code to make more sense.
+And then SQS stopped being accessible.
+
+Well, OK Claude what did I do wrong?
+We did some debugging stuff (wow, Claude has read and remembered the whole SDK manual), and Claude assured me that in fact we had everything right,
+and that the problem was that IPv6 wasn't going to work.
+This is why we don't give Claude the keys to the kingdom.
+I joyously killed the Claude session that had turned into a mumbling idiot.
+
+The next morning I tried again.
+I pasted my CDK into Claude and asked why it wasn't working.
+Claude said "it's because your Lambdas are not configured to allow IPv6", which was exactly true.
+I presume they had been earlier, and I lost that code somehow, or I lost a manual change, but that fixed the problem.
+
+So now that we all believed that plan was going to work, the next job was to make sure the plan could cope with odd conditions.
+One that crops up often is that we asked BGG for the collection of a user (like that pesky Jeroen guy from Splotter) and BGG says "OMG, that guy has so many games I will have to get back to you on that."
+In this case the correct move is to send that request back to the front of the queue, as BGG will be able to respond properly very soon.
+
+At the moment that plan is working somewhat, in that the request is routed back as it's supposed to be, but then something blows up and I can't see what happens after that.
+This is disrupting all the other downloading, resulting in the downloader falling outrageously behind.
+But it's just a bug, I'll figure it out because that's what I do.
+It may literally be a performance issue causing the Lambda to timeout, and nothing sinister at all.
+
+But anyway, on Friday afternoon just before dog-walk time, I turned the server off.
+There is no going back.
+My feeling is that the new architecture might save me 45c per day - but this was never about the money, this was about removing single points of failure.
+
+The Silly Season will soon be here, and although I am not really a silly person in that manner, I am going to do a new thing and see how much progress Claude and I can make writing a new thing together.
+It won't be a world-shattering new thing, it's just a little thing I want.
+The goal is more to see whether Claude and I can coexist when I'm so arrogant and he's so dumb.
+Silly season indeed.
